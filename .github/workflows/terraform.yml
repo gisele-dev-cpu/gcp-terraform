@@ -11,8 +11,22 @@ name: Terraform  # The name that shows up in the GitHub Actions tab
 on:
   push:
     branches: [main]        # Run when you push code to the main branch
+    paths:
+      - '*.tf'
+      - '.terraform.lock.hcl'
+      - 'modules/**'
+      - 'environments/**'
+      - 'backends/**'
+      - 'bootstrap.sh'
   pull_request:
     branches: [main]        # Run when you open a pull request to main
+    paths:
+      - '*.tf'
+      - '.terraform.lock.hcl'
+      - 'modules/**'
+      - 'environments/**'
+      - 'backends/**'
+      - 'bootstrap.sh'
   workflow_dispatch:        # Allow manual runs from the GitHub Actions tab
     inputs:
       environment:
@@ -94,13 +108,8 @@ jobs:
 
       # ── Step 7: Preview what changes will be made ──────────────────────────
       - name: Terraform Plan
-        run: terraform plan -var-file=environments/${{ env.ENVIRONMENT }}/terraform.tfvars -detailed-exitcode
-        continue-on-error: true
+        run: terraform plan -var-file=environments/${{ env.ENVIRONMENT }}/terraform.tfvars
         # Shows exactly what Terraform would create, change, or delete in GCP
-        # -detailed-exitcode returns:
-        #   0 = no changes
-        #   1 = error
-        #   2 = changes present (not an error, so continue-on-error: true)
         # Nothing is actually changed in GCP at this step — just a preview
 
       # ── Step 8: Apply the changes (only on push to main) ───────────────────
