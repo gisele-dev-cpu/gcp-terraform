@@ -1,0 +1,123 @@
+name: GKE platform config
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'gke-platform-config/**'
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: 'Choose plan or apply'
+        required: true
+        type: choice
+        options:
+          - plan
+          - apply
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  validate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.9.0'
+
+      - name: Check formatting
+        run: terraform fmt -check -recursive
+        working-directory: gke-platform-config
+
+      - name: Initialize without cloud access
+        run: terraform init -backend=false
+        working-directory: gke-platform-config
+
+      - name: Validate configuration
+        run: terraform validate
+        working-directory: gke-platform-config
+
+  plan:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_TERRAFORM_SA_EMAIL }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: test-club-482215
+          install_components: gke-gcloud-auth-plugin
+
+      - name: Connect to the GKE cluster
+        run: gcloud container clusters get-credentials finco-nonprod-us-central1 --region us-central1 --project test-club-482215
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.9.0'
+
+      - name: Initialize Terraform
+        run: terraform init -backend-config=backend.dev.gcs.tfbackend
+        working-directory: gke-platform-config
+
+      - name: Create Terraform plan
+        run: terraform plan -out=tfplan
+        working-directory: gke-platform-config
+
+      - name: Save plan for approved apply
+        if: inputs.operation == 'apply'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gke-quota-plan
+          path: gke-platform-config/tfplan
+          retention-days: 1
+
+  apply:
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'apply' && github.ref == 'refs/heads/main'
+    needs: plan
+    runs-on: ubuntu-latest
+    environment: gke-nonprod-apply
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_TERRAFORM_SA_EMAIL }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: test-club-482215
+          install_components: gke-gcloud-auth-plugin
+
+      - name: Connect to the GKE cluster
+        run: gcloud container clusters get-credentials finco-nonprod-us-central1 --region us-central1 --project test-club-482215
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.9.0'
+
+      - name: Initialize Terraform
+        run: terraform init -backend-config=backend.dev.gcs.tfbackend
+        working-directory: gke-platform-config
+
+      - name: Download the planned changes
+        uses: actions/download-artifact@v4
+        with:
+          name: gke-quota-plan
+          path: gke-platform-config
+
+      - name: Apply the approved plan
+        run: terraform apply tfplan
+        working-directory: gke-platform-config
